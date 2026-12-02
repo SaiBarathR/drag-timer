@@ -20,8 +20,14 @@ enum NotificationPermissionState: Equatable {
 
 final class NotificationService: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     @Published private(set) var permissionState: NotificationPermissionState = .checking
+    /// Whether a banner may show now. False during a meeting, where the
+    /// notification still goes to Notification Center. May be asked off the
+    /// main thread.
+    var mayShowBanner: () -> Bool = { true }
 
     private let center: UNUserNotificationCenter?
+    /// One per scheduled timer, a moment before it is due. See `armBannerCheck`.
+    private var bannerChecks: [UUID: DispatchSourceTimer] = [:]
     private var actionHandler: ((UUID, NotificationTimerAction) -> Void)?
     private var queuedResponses: [(UUID, NotificationTimerAction)] = []
 
@@ -99,35 +105,75 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
         }
     }
 
+    /// How long before a timer is due its banner is decided.
+    static let bannerCheckLead: TimeInterval = 2
+
     func schedule(_ timer: TimerRecord) {
-        guard let center else { return }
+        guard center != nil else { return }
         remove(timerID: timer.id)
         guard timer.notify else { return }
+        add(timer, withBanner: true)
+        armBannerCheck(for: timer)
+    }
 
+    func remove(timerID: UUID) {
+        bannerChecks.removeValue(forKey: timerID)?.cancel()
+        guard let center else { return }
+        center.removePendingNotificationRequests(withIdentifiers: [identifier(for: timerID)])
+    }
+
+    /// Nil when the timer is too close to due for the check to help.
+    static func bannerCheckDelay(until fireDate: Date, now: Date) -> TimeInterval? {
+        let remaining = fireDate.timeIntervalSince(now)
+        guard remaining > 0.25 else { return nil }
+        return max(0, remaining - bannerCheckLead)
+    }
+
+    private func add(_ timer: TimerRecord, withBanner: Bool) {
+        guard let center else { return }
         let interval = max(1, timer.fireDate.timeIntervalSinceNow)
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
         let request = UNNotificationRequest(
             identifier: identifier(for: timer.id),
-            content: content(for: timer),
+            content: Self.content(for: timer, withBanner: withBanner),
             trigger: trigger
         )
         center.add(request) { _ in }
     }
 
-    func remove(timerID: UUID) {
-        guard let center else { return }
-        center.removePendingNotificationRequests(withIdentifiers: [identifier(for: timerID)])
+    /// macOS shows a scheduled notification by itself, asking
+    /// `willPresent` only while the app is frontmost, which a menu-bar app
+    /// almost never is. So just before a timer is due, during a meeting, its
+    /// notification is swapped for a passive one: into Notification Center,
+    /// with no banner and no sound. With the app closed nothing checks, and
+    /// the notification shows as scheduled.
+    private func armBannerCheck(for timer: TimerRecord) {
+        guard let delay = Self.bannerCheckDelay(until: timer.fireDate, now: Date()) else { return }
+        let check = DispatchSource.makeTimerSource(queue: .main)
+        // Wall time, so a Mac that sleeps through it checks on waking.
+        check.schedule(wallDeadline: .now() + delay)
+        check.setEventHandler { [weak self, weak check] in
+            guard let self, let check,
+                  let armed = bannerChecks[timer.id], armed === check else { return }
+            bannerChecks[timer.id] = nil
+            check.cancel()
+            guard timer.fireDate.timeIntervalSinceNow > 0.25, !mayShowBanner() else { return }
+            add(timer, withBanner: false)
+        }
+        bannerChecks[timer.id] = check
+        check.resume()
     }
 
     private func identifier(for timerID: UUID) -> String {
         "com.dragtimer.timer.\(timerID.uuidString)"
     }
 
-    private func content(for timer: TimerRecord) -> UNMutableNotificationContent {
+    static func content(for timer: TimerRecord, withBanner: Bool) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = "Timer finished"
         content.body = timer.label
-        content.sound = .default
+        content.sound = withBanner ? .default : nil
+        content.interruptionLevel = withBanner ? .active : .passive
         content.categoryIdentifier = Self.categoryIdentifier
         content.userInfo[Self.timerIDKey] = timer.id.uuidString
         return content
@@ -149,6 +195,13 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
         ])
     }
 
+    /// During a meeting the banner is left out either way: with Alert during
+    /// meetings off nothing should show, and with it on the floating alert
+    /// shows instead, even while macOS hides banners for screen sharing.
+    static func presentationOptions(mayShowBanner: Bool) -> UNNotificationPresentationOptions {
+        mayShowBanner ? [.banner, .list] : [.list]
+    }
+
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
@@ -157,7 +210,7 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
         // The app is running whenever this delegate is called, so the in-app
         // AudioAlertPlayer already provides the sound. Presenting the
         // notification's own sound on top of it would double the alert.
-        completionHandler([.banner, .list])
+        completionHandler(Self.presentationOptions(mayShowBanner: mayShowBanner()))
     }
 
     func userNotificationCenter(

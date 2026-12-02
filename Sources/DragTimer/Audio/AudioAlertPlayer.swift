@@ -16,17 +16,24 @@ final class AudioAlertPlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesiz
     /// sound repeats as an alarm and not as a buzz.
     private static let minimumLoopInterval: TimeInterval = 1.25
 
+    private let library: CustomSoundLibrary
     private var player: AVAudioPlayer?
     private var loopTimer: Timer?
     private var soundEndTimer: Timer?
     private var synthesizer: AVSpeechSynthesizer?
-    private var sound = AlertSound.glass
+    /// Nil for the system beep.
+    private var soundURL: URL?
     private var volume: Float = 0
     private var isLooping = false
     private var pendingAnnouncement: AVSpeechUtterance?
     /// The name being said; what happens next waits for this utterance.
     private var spokenUtterance: AVSpeechUtterance?
     private var playbackFinishedHandler: (() -> Void)?
+
+    init(library: CustomSoundLibrary = .shared) {
+        self.library = library
+        super.init()
+    }
 
     func setPlaybackFinishedHandler(_ handler: @escaping () -> Void) {
         playbackFinishedHandler = handler
@@ -52,7 +59,7 @@ final class AudioAlertPlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesiz
     func play(timer: TimerRecord) {
         stop()
 
-        sound = AlertSound(rawValue: AlertSound.normalizedName(timer.soundName)) ?? .glass
+        soundURL = library.playableURL(for: timer.soundName)
         volume = Float(timer.volume)
         isLooping = timer.loop
         pendingAnnouncement = Self.announcement(for: timer).map { text in
@@ -95,10 +102,7 @@ final class AudioAlertPlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesiz
     }
 
     private func startSound(repeating: Bool) {
-        let url = Bundle.main.url(forResource: sound.rawValue, withExtension: "aiff")
-            ?? sound.fileURL
-            ?? AlertSound.glass.fileURL
-        guard sound != .systemBeep, let url, let newPlayer = try? AVAudioPlayer(contentsOf: url) else {
+        guard let soundURL, let newPlayer = try? AVAudioPlayer(contentsOf: soundURL) else {
             NSSound.beep()
             let length = Self.systemBeepDuration()
             if repeating {
@@ -177,11 +181,11 @@ final class AudioAlertPlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesiz
 enum SoundPreview {
     private static var player: AVAudioPlayer?
 
-    static func play(soundName: String, volume: Double) {
+    static func play(soundName: String, volume: Double, library: CustomSoundLibrary = .shared) {
         player?.stop()
         player = nil
-        let sound = AlertSound(rawValue: AlertSound.normalizedName(soundName)) ?? .glass
-        guard let url = sound.fileURL, let newPlayer = try? AVAudioPlayer(contentsOf: url) else {
+        guard let url = library.playableURL(for: soundName),
+              let newPlayer = try? AVAudioPlayer(contentsOf: url) else {
             NSSound.beep()
             return
         }

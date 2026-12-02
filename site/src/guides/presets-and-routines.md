@@ -31,8 +31,10 @@ Each preset keeps its own:
 
 - label and duration
 - color and symbol
-- sound and volume
-- looping, notification and snooze choices
+- alert: sound and volume, and the looping, spoken name, notification and snooze choices
+
+New presets use the default alert from the **General** tab, and change whenever it does. Turn off **Use default
+alert** in a preset to give it an alert of its own.
 
 A preset can be as short as one second: type its duration as `45s` or `1m 30s`.
 

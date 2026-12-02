@@ -100,6 +100,8 @@ final class AppSettings: ObservableObject {
         var cachedUpdateURLString: String?
         var dismissedReleaseTag: String?
         var hasSeenWelcome: Bool?
+        var keepsMacAwakeDuringTimers: Bool?
+        var alertsDuringMeetings: Bool?
     }
 
     private let defaults: UserDefaults
@@ -108,18 +110,22 @@ final class AppSettings: ObservableObject {
     /// update never looks like a first run.
     let isFirstLaunch: Bool
     private let storageKey = "DragTimer.AppSettings.v1"
+    /// Kept apart from the settings, which builds before 1.8 save again
+    /// without the fields they don't know. Opening one of those must not
+    /// make the one-time alert migration run a second time.
+    private static let alertDefaultsRevisionKey = "DragTimer.alertDefaultsRevision"
 
     @Published var preset: FeelPreset { didSet { persist() } }
     @Published var physics: DragPhysicsSettings { didSet { persist() } }
     @Published var hapticsEnabled: Bool { didSet { persist() } }
     @Published var snapDuringDrag: Bool { didSet { persist() } }
-    @Published var defaultSoundName: String { didSet { persist() } }
-    @Published var defaultVolume: Double { didSet { persist() } }
-    @Published var defaultLoop: Bool { didSet { persist() } }
-    @Published var defaultSpeaksName: Bool { didSet { persist() } }
-    @Published var defaultNotificationsEnabled: Bool { didSet { persist() } }
+    @Published var defaultSoundName: String { didSet { defaultAlertDidChange() } }
+    @Published var defaultVolume: Double { didSet { defaultAlertDidChange() } }
+    @Published var defaultLoop: Bool { didSet { defaultAlertDidChange() } }
+    @Published var defaultSpeaksName: Bool { didSet { defaultAlertDidChange() } }
+    @Published var defaultNotificationsEnabled: Bool { didSet { defaultAlertDidChange() } }
     @Published var defaultLabel: String { didSet { persist() } }
-    @Published var defaultSnoozeMinutes: Int { didSet { persist() } }
+    @Published var defaultSnoozeMinutes: Int { didSet { defaultAlertDidChange() } }
     @Published private(set) var quickStartPresets: [QuickStartPreset]
     @Published private(set) var routines: [TimerRoutine]
     @Published var askForLabelAfterDrag: Bool { didSet { persist() } }
@@ -139,7 +145,17 @@ final class AppSettings: ObservableObject {
     /// there was a guide have not seen it either, so it opens once after an
     /// update as it does on a first launch.
     @Published var hasSeenWelcome: Bool { didSet { persist() } }
+    /// Holds off idle sleep while a timer counts down, since a sleeping Mac
+    /// cannot ring. The display can still sleep, and closing the lid still
+    /// sleeps the Mac.
+    @Published var keepsMacAwakeDuringTimers: Bool { didSet { persist() } }
+    /// Off: a timer that ends during a meeting plays its sound once, with no
+    /// banner and no spoken name. On: the full alert, plus a floating alert
+    /// that shows even while the screen is shared.
+    @Published var alertsDuringMeetings: Bool { didSet { persist() } }
 
+    /// 1: loop became the default, and presets can follow the default alert.
+    static let alertDefaultsRevision = 1
     static let defaultQuickStartMinutes = [5, 10, 15, 30, 60, 120, 180, 240]
     static let maximumDragDurationHoursRange = 4...24
     static let maximumPresetCount = 12
@@ -181,13 +197,33 @@ final class AppSettings: ObservableObject {
         physics = restoredPhysics
         hapticsEnabled = stored?.hapticsEnabled ?? true
         snapDuringDrag = stored?.snapDuringDrag ?? true
-        defaultSoundName = AlertSound.normalizedName(stored?.defaultSoundName ?? AlertSound.glass.rawValue)
-        defaultVolume = min(max(stored?.defaultVolume ?? 0.8, 0), 1)
-        defaultLoop = stored?.defaultLoop ?? false
-        defaultSpeaksName = stored?.defaultSpeaksName ?? false
-        defaultNotificationsEnabled = stored?.defaultNotificationsEnabled ?? true
+        // The default alert as the build that saved these settings had it,
+        // where a missing loop meant off.
+        let savedDefaultAlert = PresetAlertOptions(
+            soundName: stored?.defaultSoundName ?? AlertSound.glass.rawValue,
+            volume: stored?.defaultVolume ?? 0.8,
+            loop: stored?.defaultLoop ?? false,
+            notify: stored?.defaultNotificationsEnabled ?? true,
+            snoozeMinutes: stored?.defaultSnoozeMinutes ?? 5,
+            speaksName: stored?.defaultSpeaksName ?? false
+        )
+        let predatesAlertRevision = stored != nil
+            && defaults.integer(forKey: Self.alertDefaultsRevisionKey) < Self.alertDefaultsRevision
+        var defaultAlert = savedDefaultAlert
+        // A single sound that never repeats is easy to miss, so loop is now
+        // the default: on a new install, and in settings from before that
+        // whose alert was never changed from the old one. Any alert someone
+        // chose by hand, loop off included, is left alone.
+        if stored == nil || (predatesAlertRevision && savedDefaultAlert == .legacyFactory) {
+            defaultAlert.loop = true
+        }
+        defaultSoundName = defaultAlert.soundName
+        defaultVolume = defaultAlert.volume
+        defaultLoop = defaultAlert.loop
+        defaultSpeaksName = defaultAlert.speaksName
+        defaultNotificationsEnabled = defaultAlert.notify
         defaultLabel = stored?.defaultLabel ?? "Timer"
-        defaultSnoozeMinutes = min(max(stored?.defaultSnoozeMinutes ?? 5, 1), 60)
+        defaultSnoozeMinutes = defaultAlert.snoozeMinutes
         askForLabelAfterDrag = stored?.askForLabelAfterDrag ?? true
         firePastDueOnWake = stored?.firePastDueOnWake ?? true
         menuBarDisplayMode = stored?.menuBarDisplayMode ?? .deadline
@@ -202,24 +238,33 @@ final class AppSettings: ObservableObject {
         cachedUpdateURLString = stored?.cachedUpdateURLString
         dismissedReleaseTag = stored?.dismissedReleaseTag
         hasSeenWelcome = stored?.hasSeenWelcome ?? false
+        keepsMacAwakeDuringTimers = stored?.keepsMacAwakeDuringTimers ?? true
+        alertsDuringMeetings = stored?.alertsDuringMeetings ?? false
 
-        if let presets = stored?.quickStartPresets {
-            quickStartPresets = Self.sanitizePresets(presets)
+        var presets: [QuickStartPreset]
+        if let saved = stored?.quickStartPresets {
+            presets = saved
+            if predatesAlertRevision {
+                // Presets saved before they could follow the defaults. One
+                // still holding the alert it was made with, the old factory
+                // alert or the defaults as saved, was never given an alert of
+                // its own, and from now on it follows the defaults.
+                for index in presets.indices {
+                    let alert = presets[index].alert
+                    presets[index].usesDefaultAlert = alert == .legacyFactory || alert == savedDefaultAlert
+                }
+            }
         } else {
             let legacyMinutes = stored?.quickStartMinutes ?? Self.defaultQuickStartMinutes
-            let alert = PresetAlertOptions(
-                soundName: AlertSound.normalizedName(stored?.defaultSoundName ?? AlertSound.glass.rawValue),
-                volume: min(max(stored?.defaultVolume ?? 0.8, 0), 1),
-                loop: stored?.defaultLoop ?? false,
-                notify: stored?.defaultNotificationsEnabled ?? true,
-                snoozeMinutes: min(max(stored?.defaultSnoozeMinutes ?? 5, 1), 60)
-            )
-            quickStartPresets = Self.presets(from: legacyMinutes, alert: alert)
+            // Made from the defaults, so they follow them.
+            presets = Self.presets(from: legacyMinutes, alert: defaultAlert)
         }
+        quickStartPresets = Self.sanitizePresets(presets, defaultAlert: defaultAlert)
         routines = Self.sanitizeRoutines(stored?.routines ?? [])
 
         // Persist once to make migrations stable across subsequent launches.
         persist()
+        defaults.set(Self.alertDefaultsRevision, forKey: Self.alertDefaultsRevisionKey)
     }
 
     func applyPreset(_ newPreset: FeelPreset) {
@@ -260,28 +305,33 @@ final class AppSettings: ObservableObject {
         )
     }
 
+    /// The alert of a preset that uses the default alert.
+    var defaultAlert: PresetAlertOptions {
+        PresetAlertOptions(defaultOptions())
+    }
+
     func setQuickStartPresets(_ presets: [QuickStartPreset]) {
-        quickStartPresets = Self.sanitizePresets(presets)
+        quickStartPresets = Self.sanitizePresets(presets, defaultAlert: defaultAlert)
         persist()
     }
 
     /// Compatibility helper for callers and tests from the v1 preset UI.
     func setQuickStartMinutes(_ minutes: [Int]) {
-        quickStartPresets = Self.presets(from: minutes, alert: PresetAlertOptions(defaultOptions()))
+        quickStartPresets = Self.presets(from: minutes, alert: defaultAlert)
         persist()
     }
 
     @discardableResult
     func addPreset(_ preset: QuickStartPreset) -> Bool {
         guard quickStartPresets.count < Self.maximumPresetCount else { return false }
-        quickStartPresets.append(Self.sanitizePreset(preset))
+        quickStartPresets.append(Self.sanitizePreset(preset, defaultAlert: defaultAlert))
         persist()
         return true
     }
 
     func updatePreset(_ preset: QuickStartPreset) {
         guard let index = quickStartPresets.firstIndex(where: { $0.id == preset.id }) else { return }
-        quickStartPresets[index] = Self.sanitizePreset(preset)
+        quickStartPresets[index] = Self.sanitizePreset(preset, defaultAlert: defaultAlert)
         persist()
     }
 
@@ -365,6 +415,29 @@ final class AppSettings: ObservableObject {
         persist()
     }
 
+    /// After a sound is deleted, whatever was set to play it plays
+    /// `replacement` instead: the default, presets with their own alert, and
+    /// routine timers. Timers already running keep the name and play Glass.
+    func replaceSound(named soundName: String, with replacement: String) {
+        if defaultSoundName == soundName {
+            defaultSoundName = replacement
+        }
+        quickStartPresets = quickStartPresets.map { preset in
+            guard !preset.usesDefaultAlert, preset.alert.soundName == soundName else { return preset }
+            var updated = preset
+            updated.alert.soundName = replacement
+            return updated
+        }
+        routines = routines.map { routine in
+            var updated = routine
+            for index in updated.timers.indices where updated.timers[index].options.soundName == soundName {
+                updated.timers[index].options.soundName = replacement
+            }
+            return updated
+        }
+        persist()
+    }
+
     func setMaximumDragDurationHours(_ hours: Int) {
         let clampedHours = min(
             max(hours, Self.maximumDragDurationHoursRange.lowerBound),
@@ -375,27 +448,43 @@ final class AppSettings: ObservableObject {
         physics = copy.sanitized
     }
 
+    /// Presets made from the default alert, which they go on following.
     private static func presets(from minutes: [Int], alert: PresetAlertOptions) -> [QuickStartPreset] {
         let normalized = minutes.prefix(maximumPresetCount).map { min(max($0, 1), 1_440) }
         let values = normalized.isEmpty ? defaultQuickStartMinutes : Array(normalized)
         return values.map {
-            QuickStartPreset(duration: TimeInterval($0 * 60), alert: alert)
+            QuickStartPreset(duration: TimeInterval($0 * 60), alert: alert, usesDefaultAlert: true)
         }
     }
 
-    private static func sanitizePresets(_ presets: [QuickStartPreset]) -> [QuickStartPreset] {
-        let limited = presets.prefix(maximumPresetCount).map(sanitizePreset)
-        return Array(limited)
+    private static func sanitizePresets(
+        _ presets: [QuickStartPreset],
+        defaultAlert: PresetAlertOptions
+    ) -> [QuickStartPreset] {
+        Array(presets.prefix(maximumPresetCount).map { sanitizePreset($0, defaultAlert: defaultAlert) })
     }
 
-    private static func sanitizePreset(_ preset: QuickStartPreset) -> QuickStartPreset {
+    private static func sanitizePreset(
+        _ preset: QuickStartPreset,
+        defaultAlert: PresetAlertOptions
+    ) -> QuickStartPreset {
         QuickStartPreset(
             id: preset.id,
             duration: preset.duration,
             label: preset.label,
-            alert: preset.alert,
-            identity: preset.identity
+            alert: preset.usesDefaultAlert ? defaultAlert : preset.alert,
+            identity: preset.identity,
+            usesDefaultAlert: preset.usesDefaultAlert
         )
+    }
+
+    /// Carries a change to the default alert into every preset that uses it.
+    private func defaultAlertDidChange() {
+        let synced = Self.sanitizePresets(quickStartPresets, defaultAlert: defaultAlert)
+        if synced != quickStartPresets {
+            quickStartPresets = synced
+        }
+        persist()
     }
 
     private static func sanitizeRoutines(_ routines: [TimerRoutine]) -> [TimerRoutine] {
@@ -435,7 +524,9 @@ final class AppSettings: ObservableObject {
             cachedUpdateTag: cachedUpdateTag,
             cachedUpdateURLString: cachedUpdateURLString,
             dismissedReleaseTag: dismissedReleaseTag,
-            hasSeenWelcome: hasSeenWelcome
+            hasSeenWelcome: hasSeenWelcome,
+            keepsMacAwakeDuringTimers: keepsMacAwakeDuringTimers,
+            alertsDuringMeetings: alertsDuringMeetings
         )
         guard let data = try? JSONEncoder().encode(stored) else { return }
         defaults.set(data, forKey: storageKey)
