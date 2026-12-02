@@ -27,8 +27,11 @@ https://github.com/user-attachments/assets/5725c26b-774c-49da-b4cc-1056851e38cf
 - Snooze, restart, silence, or mark a finished timer done without losing other simultaneous expiries.
 - See a finished timer in the menu bar, counting up from the moment it ended, until you answer it.
 - Stop every active timer at once, and undo that, a cancel or a Mark done for ten seconds afterwards.
-- Choose any of 14 macOS system sounds or the system beep, with per-timer volume, notification, snooze, and loop settings, and optionally have the timer's name said aloud when it finishes.
+- Choose any of 14 macOS system sounds, the system beep, or a sound of your own from an audio file, with per-timer volume, notification, snooze, and loop settings, and optionally have the timer's name said aloud when it finishes. New installs loop the sound until it is answered.
 - Receive a macOS notification with sound when a timer finishes.
+- Keep the Mac from idle sleep while a timer runs, so it is awake to ring. The screen can still turn off, and closing the lid still sleeps the Mac.
+- During a meeting, have a finished timer play its sound once with no banner, or turn on **Alert during meetings** for the full alert and a floating alert that shows even while the screen is shared.
+- Get a warning before quitting while timers are running.
 - Set defaults for every new timer in Preferences.
 - Raise the maximum drag-created timer from 4 hours up to 24 hours in Preferences.
 - Scrub a fixed duration ruler with aligned visual and haptic detents, plus stronger feedback at useful snap points.
@@ -87,19 +90,23 @@ Return and → turn its pages, ← turns back, and Escape shuts it. The app goes
 
 ### Preferences
 
-Use the sliders button at the bottom-right of the timer popover to open **Drag Timer Preferences**. Preferences is split into General, Presets, Routines, Menu bar, Appearance, Feel, and Updates.
+Use the sliders button at the bottom-right of the timer popover to open **Drag Timer Preferences**. Preferences is split into General, Sounds, Presets, Routines, Menu bar, Appearance, Feel, and Updates.
 
 General controls defaults for timers created after the change:
 
 - Timer name, alert sound, and volume
 - Whether releasing a drag asks for a timer label (on by default)
-- Loop-until-stopped behavior
+- Loop-until-stopped behavior (on by default)
 - Whether the timer's name is said aloud after the sound
 - Notification delivery and snooze length
 
+It also holds **Alert during meetings** (off by default) and **Keep Mac awake while a timer runs** (on by default). Drag Timer counts you as in a meeting while another app uses the microphone or camera, or a display is mirrored. With Alert during meetings off, a timer that ends then plays its sound once, with no loop, no spoken name and no banner; its notification goes to Notification Center and the menu bar still shows it finished. With it on, the timer rings as usual and a floating alert with Snooze, Restart and Mark done shows at the top of the screen.
+
 General also shows the current macOS notification permission. If permission has not been requested, use **Allow Notifications**. If notifications are off or need adjustment, use **Open Settings** to jump directly to the macOS Notifications pane.
 
-Presets can be added, edited, duplicated, deleted, and reordered. Each preset keeps its own label, duration, color, symbol, sound, volume, looping, notification, and snooze choices. Editing a preset never changes an already-running timer. A preset or routine timer can be as short as one second (`45s`, `1m 30s`); the drag ruler still moves in whole minutes.
+Sounds lists the sounds you have added. **Add** takes an MP3, M4A, WAV, AIFF or other audio file macOS can read; Drag Timer keeps its own copy of up to the first 30 seconds, so moving or deleting the original changes nothing. Added sounds appear under **Your sounds** in every sound menu, which also has an **Add…** button in Preferences. Each can be played, renamed or deleted; anything set to play a deleted sound plays Glass instead.
+
+Presets can be added, edited, duplicated, deleted, and reordered. Each preset keeps its own label, duration, color, symbol and alert. A preset set to **Use default alert**, as new ones are, follows the alert in General, including later changes to it; turn that off to give the preset its own sound, volume, looping, notification and snooze choices. Editing a preset never changes an already-running timer. A preset or routine timer can be as short as one second (`45s`, `1m 30s`); the drag ruler still moves in whole minutes.
 
 Routines can also be added, edited, duplicated, deleted, and reordered. Add a custom five-minute timer or copy any Quick start preset into a routine, then edit and reorder its independent timer snapshots. Changing a preset later does not change the copied routine timer, and changing a routine does not affect timers that are already running.
 

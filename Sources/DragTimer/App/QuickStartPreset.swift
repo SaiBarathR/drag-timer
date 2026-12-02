@@ -1,6 +1,18 @@
 import Foundation
 
 struct PresetAlertOptions: Codable, Equatable {
+    /// The alert every build before 1.8 gave a new install: Glass once at
+    /// 80%, with a notification. Saved settings that still match it were
+    /// never changed by hand.
+    static let legacyFactory = PresetAlertOptions(
+        soundName: AlertSound.glass.rawValue,
+        volume: 0.8,
+        loop: false,
+        notify: true,
+        snoozeMinutes: 5,
+        speaksName: false
+    )
+
     var soundName: String
     var volume: Double
     var loop: Bool
@@ -75,19 +87,42 @@ struct QuickStartPreset: Codable, Identifiable, Equatable {
     var label: String
     var alert: PresetAlertOptions
     var identity: TimerIdentity
+    /// The preset's alert is the default alert in General, kept equal to it
+    /// by `AppSettings` whenever a default changes. `alert` still holds the
+    /// values, so a preset reads the same to anything that only knows them.
+    var usesDefaultAlert: Bool
 
     init(
         id: UUID = UUID(),
         duration: TimeInterval,
         label: String = "",
         alert: PresetAlertOptions = PresetAlertOptions(),
-        identity: TimerIdentity = .default
+        identity: TimerIdentity = .default,
+        usesDefaultAlert: Bool = false
     ) {
         self.id = id
         self.duration = min(max(duration.rounded(), 1), 24 * 60 * 60)
         self.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
         self.alert = alert
         self.identity = identity
+        self.usesDefaultAlert = usesDefaultAlert
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, duration, label, alert, identity, usesDefaultAlert
+    }
+
+    /// Written out so that presets saved before 1.8 still decode. Whether
+    /// those follow the default alert is decided by `AppSettings`, which
+    /// knows what the defaults were.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        duration = try container.decode(TimeInterval.self, forKey: .duration)
+        label = try container.decode(String.self, forKey: .label)
+        alert = try container.decode(PresetAlertOptions.self, forKey: .alert)
+        identity = try container.decode(TimerIdentity.self, forKey: .identity)
+        usesDefaultAlert = try container.decodeIfPresent(Bool.self, forKey: .usesDefaultAlert) ?? false
     }
 
     func timerTemplate() -> TimerTemplate {

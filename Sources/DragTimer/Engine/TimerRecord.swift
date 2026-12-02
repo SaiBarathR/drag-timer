@@ -104,9 +104,14 @@ enum AlertSound: String, Codable, CaseIterable, Identifiable {
 
     /// Old builds stored the default as "Pulse" even though the packaged app
     /// played Glass as its fallback. Keep those saved timers valid, and fall
-    /// back to Glass for a name this build does not know.
+    /// back to Glass for a name this build does not know. A sound someone
+    /// added keeps its name even when its file is gone, so that the choice
+    /// survives; it plays Glass until the file is back.
     static func normalizedName(_ rawValue: String) -> String {
-        (AlertSound(rawValue: rawValue) ?? .glass).rawValue
+        if let id = CustomSound.id(fromSoundName: rawValue) {
+            return CustomSound.soundName(for: id)
+        }
+        return (AlertSound(rawValue: rawValue) ?? .glass).rawValue
     }
 }
 

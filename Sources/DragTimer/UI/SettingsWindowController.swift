@@ -63,6 +63,7 @@ private struct SettingsView: View {
                         settings: settings,
                         notificationService: notificationService
                     )
+                case .sounds: SoundsSettingsView(settings: settings)
                 case .presets: PresetsSettingsView(settings: settings)
                 case .routines: RoutinesSettingsView(settings: settings)
                 case .menuBar: MenuBarSettingsView(settings: settings)
@@ -79,6 +80,7 @@ private struct SettingsView: View {
 
 enum SettingsPane: String, CaseIterable, Identifiable {
     case general
+    case sounds
     case presets
     case routines
     case menuBar
@@ -90,6 +92,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: return "General"
+        case .sounds: return "Sounds"
         case .presets: return "Presets"
         case .routines: return "Routines"
         case .menuBar: return "Menu bar"
@@ -101,6 +104,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var symbolName: String {
         switch self {
         case .general: return "gearshape"
+        case .sounds: return "speaker.wave.2.fill"
         case .presets: return "bolt.fill"
         case .routines: return "square.stack.3d.up.fill"
         case .menuBar: return "menubar.rectangle"
@@ -122,12 +126,11 @@ private struct GeneralSettingsView: View {
             Section("Defaults for new timers") {
                 Toggle("Ask for a label after dragging", isOn: $settings.askForLabelAfterDrag)
                 TextField("Default name", text: $settings.defaultLabel)
-                Picker("Sound", selection: $settings.defaultSoundName) {
-                    ForEach(AlertSound.allCases) { Text($0.displayName).tag($0.rawValue) }
-                }
-                .onChange(of: settings.defaultSoundName) { _, soundName in
-                    SoundPreview.play(soundName: soundName, volume: settings.defaultVolume)
-                }
+                SoundPicker(
+                    soundName: $settings.defaultSoundName,
+                    volume: settings.defaultVolume,
+                    allowsAdding: true
+                )
                 HStack {
                     Text("Volume")
                     Slider(value: $settings.defaultVolume, in: 0...1)
@@ -143,11 +146,31 @@ private struct GeneralSettingsView: View {
                     value: $settings.defaultSnoozeMinutes,
                     in: 1...60
                 )
+                Text("Presets that use the default alert change with these.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("macOS notification permission") {
                 NotificationPermissionView(notificationService: notificationService)
             }
+            Section {
+                Toggle("Alert during meetings", isOn: $settings.alertsDuringMeetings)
+                Text(settings.alertsDuringMeetings
+                    ? "A timer that ends in a meeting rings as usual and shows a floating alert at the top of the screen, even while you share your screen. Anyone who can see your screen will see it."
+                    : "A timer that ends in a meeting plays its sound once, with no banner and no spoken name. The menu bar still shows it finished.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text("Meetings")
+            } footer: {
+                Text("You count as in a meeting while another app uses your microphone or camera, or your display is mirrored.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Section("Timer behavior") {
+                Toggle("Keep Mac awake while a timer runs", isOn: $settings.keepsMacAwakeDuringTimers)
+                Text("A sleeping Mac can’t ring. The screen can still turn off, and closing the lid still puts the Mac to sleep.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Toggle("Fire timers missed during sleep", isOn: $settings.firePastDueOnWake)
                 Toggle("Launch at login", isOn: Binding(
                     get: { launchAtLoginEnabled },
@@ -273,6 +296,8 @@ private struct NotificationPermissionView: View {
 
 private struct PresetsSettingsView: View {
     @ObservedObject var settings: AppSettings
+    /// For the sound names in each row's summary.
+    @ObservedObject private var library = CustomSoundLibrary.shared
     @State private var editingPreset: QuickStartPreset?
     @State private var confirmsRestore = false
     @State private var limitMessage: String?
@@ -318,7 +343,7 @@ private struct PresetsSettingsView: View {
         .padding(4)
         .onChange(of: settings.quickStartPresets.count) { limitMessage = nil }
         .sheet(item: $editingPreset) { preset in
-            PresetEditorView(preset: preset) { saved in
+            PresetEditorView(preset: preset, defaultAlert: settings.defaultAlert) { saved in
                 if settings.quickStartPresets.contains(where: { $0.id == saved.id }) {
                     settings.updatePreset(saved)
                 } else if !settings.addPreset(saved) {
@@ -368,20 +393,22 @@ private struct PresetsSettingsView: View {
     }
 
     private var newPreset: QuickStartPreset {
-        QuickStartPreset(duration: 5 * 60, alert: PresetAlertOptions(settings.defaultOptions()))
+        QuickStartPreset(duration: 5 * 60, alert: settings.defaultAlert, usesDefaultAlert: true)
     }
 
     private func alertSummary(_ preset: QuickStartPreset) -> String {
-        var values = [AlertSound(rawValue: preset.alert.soundName)?.displayName ?? preset.alert.soundName]
+        var values = [library.displayName(for: preset.alert.soundName)]
         if preset.alert.loop { values.append("loops") }
         if preset.alert.speaksName { values.append("says name") }
         if preset.alert.notify { values.append("notification") }
-        return values.joined(separator: ", ")
+        let summary = values.joined(separator: ", ")
+        return preset.usesDefaultAlert ? "Default alert: \(summary)" : summary
     }
 }
 
 private struct PresetEditorView: View {
     let preset: QuickStartPreset
+    let defaultAlert: PresetAlertOptions
     let onSave: (QuickStartPreset) -> Void
 
     var body: some View {
@@ -389,15 +416,144 @@ private struct PresetEditorView: View {
             title: "Quick start preset",
             options: TimerOptions(label: preset.label, alert: preset.alert, identity: preset.identity),
             duration: preset.duration,
-            requiresLabel: false
-        ) { options, duration in
+            requiresLabel: false,
+            defaultAlert: defaultAlert,
+            usesDefaultAlert: preset.usesDefaultAlert
+        ) { options, duration, usesDefaultAlert in
             onSave(QuickStartPreset(
                 id: preset.id,
                 duration: duration,
                 label: options.label,
                 alert: PresetAlertOptions(options),
-                identity: options.identity
+                identity: options.identity,
+                usesDefaultAlert: usesDefaultAlert
             ))
+        }
+    }
+}
+
+private struct SoundsSettingsView: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var library = CustomSoundLibrary.shared
+    @State private var note: String?
+    @State private var renaming: CustomSound?
+    @State private var newName = ""
+    @State private var deleting: CustomSound?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Your sounds").font(.headline)
+                    Text("Add an audio file to use it wherever you pick a sound. Up to 30 seconds of it is kept.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(action: add) { Label("Add", systemImage: "plus") }
+            }
+
+            if let note {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
+
+            List {
+                ForEach(library.sounds) { sound in
+                    row(sound)
+                        .onTapGesture(count: 2) { startRenaming(sound) }
+                }
+            }
+            .listStyle(.inset)
+            .overlay {
+                if library.sounds.isEmpty {
+                    ContentUnavailableView(
+                        "No sounds yet",
+                        systemImage: "speaker.wave.2",
+                        description: Text("Add an MP3, M4A, WAV or AIFF file.")
+                    )
+                }
+            }
+
+            Text("Drag Timer keeps its own copy, so moving or deleting the original file changes nothing.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(4)
+        .alert("Rename sound", isPresented: Binding(
+            get: { renaming != nil },
+            set: { if !$0 { renaming = nil } }
+        )) {
+            TextField("Name", text: $newName)
+            Button("Rename") {
+                if let renaming { library.rename(id: renaming.id, to: newName) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "Delete \u{201C}\(deleting?.name ?? "")\u{201D}?",
+            isPresented: Binding(
+                get: { deleting != nil },
+                set: { if !$0 { deleting = nil } }
+            )
+        ) {
+            Button("Delete", role: .destructive) {
+                guard let sound = deleting else { return }
+                library.remove(id: sound.id)
+                settings.replaceSound(named: sound.soundName, with: AlertSound.glass.rawValue)
+            }
+        } message: {
+            Text("Anything set to play it will play Glass instead.")
+        }
+    }
+
+    private func row(_ sound: CustomSound) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                SoundPreview.play(soundName: sound.soundName, volume: settings.defaultVolume)
+            } label: {
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Play \(sound.name)")
+            .help("Play")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sound.name).fontWeight(.medium)
+                Text(durationText(sound.duration))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Menu {
+                Button("Play") {
+                    SoundPreview.play(soundName: sound.soundName, volume: settings.defaultVolume)
+                }
+                Button("Rename\u{2026}") { startRenaming(sound) }
+                Divider()
+                Button("Delete\u{2026}", role: .destructive) { deleting = sound }
+            } label: { Image(systemName: "ellipsis.circle") }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+        .padding(.vertical, 5)
+    }
+
+    private func durationText(_ duration: TimeInterval) -> String {
+        let seconds = max(1, Int(duration.rounded()))
+        return seconds < 60 ? "\(seconds) sec" : String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private func startRenaming(_ sound: CustomSound) {
+        newName = sound.name
+        renaming = sound
+    }
+
+    private func add() {
+        guard let result = SoundImportPanel.run(into: library) else { return }
+        switch result {
+        case let .success(imported):
+            note = SoundImportPanel.note(for: imported)
+        case let .failure(error):
+            note = nil
+            SoundImportPanel.present(error)
         }
     }
 }
@@ -658,7 +814,7 @@ private struct RoutineTimerEditorView: View {
             options: timer.options,
             duration: timer.duration,
             requiresLabel: true
-        ) { options, duration in
+        ) { options, duration, _ in
             onSave(RoutineTimerDefinition(id: timer.id, duration: duration, options: options))
         }
     }
@@ -668,23 +824,30 @@ private struct TimerDefinitionEditorView: View {
     @Environment(\.dismiss) private var dismiss
     let title: String
     let requiresLabel: Bool
-    let onSave: (TimerOptions, TimeInterval) -> Void
+    /// Given for a preset, which can use the default alert instead of its own.
+    let defaultAlert: PresetAlertOptions?
+    let onSave: (TimerOptions, TimeInterval, Bool) -> Void
 
     @State private var options: TimerOptions
     @State private var durationText: String
+    @State private var usesDefaultAlert: Bool
 
     init(
         title: String,
         options: TimerOptions,
         duration: TimeInterval,
         requiresLabel: Bool,
-        onSave: @escaping (TimerOptions, TimeInterval) -> Void
+        defaultAlert: PresetAlertOptions? = nil,
+        usesDefaultAlert: Bool = false,
+        onSave: @escaping (TimerOptions, TimeInterval, Bool) -> Void
     ) {
         self.title = title
         self.requiresLabel = requiresLabel
+        self.defaultAlert = defaultAlert
         self.onSave = onSave
         _options = State(initialValue: options)
         _durationText = State(initialValue: DurationField.text(for: duration))
+        _usesDefaultAlert = State(initialValue: defaultAlert != nil && usesDefaultAlert)
     }
 
     var body: some View {
@@ -693,15 +856,25 @@ private struct TimerDefinitionEditorView: View {
             Form {
                 TextField("Label", text: $options.label)
                 DurationField(text: $durationText)
-                TimerOptionFields(options: $options)
+                TimerOptionFields(
+                    options: $options,
+                    usesDefaultAlert: defaultAlert == nil ? nil : $usesDefaultAlert,
+                    allowsAddingSounds: true
+                )
             }
             .padding()
+            .onChange(of: usesDefaultAlert) { _, uses in
+                // Shows what the preset will get; turning it off starts
+                // its own alert from the same values.
+                guard uses, let defaultAlert else { return }
+                options = TimerOptions(label: options.label, alert: defaultAlert, identity: options.identity)
+            }
             HStack {
                 Button("Cancel") { dismiss() }
                 Spacer()
                 Button("Save") {
                     guard let duration = DurationInput.parse(durationText) else { return }
-                    onSave(options, duration)
+                    onSave(options, duration, usesDefaultAlert)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

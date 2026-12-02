@@ -35,8 +35,14 @@ final class TimerEngine: ObservableObject {
     @Published private(set) var timers: [TimerRecord] = []
     @Published private(set) var pendingExpiries: [PendingExpiry] = []
     @Published private(set) var historyEntries: [TimerHistoryEntry] = []
+    /// The alert that is sounding, as it is being played: during a meeting
+    /// with Alert during meetings off, that is without its loop and name.
     @Published private(set) var activeAlert: TimerRecord?
     @Published private(set) var undoableRemoval: TimerRemoval?
+    /// A timer finished during a meeting with Alert during meetings on, so
+    /// the floating alert shows until every finished timer is answered or
+    /// it is hidden.
+    @Published private(set) var showsFloatingAlert = false
 
     private static let logger = Logger(subsystem: "com.dragtimer.app", category: "persistence")
 
@@ -47,6 +53,7 @@ final class TimerEngine: ObservableObject {
     private let notificationService: NotificationService
     private let audioPlayer: AudioAlertPlaying
     private let shouldFirePastDueOnWake: () -> Bool
+    private let alertContext: () -> AlertContext
     private let now: () -> Date
     private let scheduler: DispatchSourceTimer
     private var wakeObserver: NSObjectProtocol?
@@ -66,6 +73,7 @@ final class TimerEngine: ObservableObject {
         notificationService: NotificationService,
         audioPlayer: AudioAlertPlaying,
         shouldFirePastDueOnWake: @escaping () -> Bool = { true },
+        alertContext: @escaping () -> AlertContext = { .normal },
         now: @escaping () -> Date = Date.init
     ) {
         self.persistence = persistence
@@ -77,6 +85,7 @@ final class TimerEngine: ObservableObject {
         self.notificationService = notificationService
         self.audioPlayer = audioPlayer
         self.shouldFirePastDueOnWake = shouldFirePastDueOnWake
+        self.alertContext = alertContext
         self.now = now
         scheduler = DispatchSource.makeTimerSource(queue: .main)
 
@@ -444,6 +453,12 @@ final class TimerEngine: ObservableObject {
         waitingAudioExpiryIDs.removeAll()
     }
 
+    /// Puts the floating alert away. The finished timers stay where they
+    /// are, in the menu bar and the popover.
+    func dismissFloatingAlert() {
+        showsFloatingAlert = false
+    }
+
     @discardableResult
     func snoozeExpiry(id: UUID) -> TimerRecord? {
         resolveExpiry(id: id, as: .snoozed)
@@ -528,7 +543,10 @@ final class TimerEngine: ObservableObject {
         persistPendingExpiries()
         persistHistory()
         persistActiveTimers()
-        startAlert(for: pendingExpiries.filter { expiredIDs.contains($0.timer.id) })
+        startAlert(
+            for: pendingExpiries.filter { expiredIDs.contains($0.timer.id) },
+            context: alertContext()
+        )
         rearmScheduler()
     }
 
@@ -698,6 +716,9 @@ final class TimerEngine: ObservableObject {
             ))
         }
         pendingExpiries.remove(at: expiryIndex)
+        if pendingExpiries.isEmpty {
+            showsFloatingAlert = false
+        }
 
         if activeAudioExpiryID == expiry.id {
             // Answering the timer that is sounding ends its alert, not the
@@ -722,13 +743,19 @@ final class TimerEngine: ObservableObject {
     /// Sounds the alert for expiries that arrived together, or queues it
     /// behind the one that is sounding now, so that a timer ending a second
     /// or two after another is not silent.
-    private func startAlert(for arrived: [PendingExpiry]) {
+    private func startAlert(for arrived: [PendingExpiry], context: AlertContext) {
+        if context == .meetingForced, !arrived.isEmpty {
+            showsFloatingAlert = true
+        }
         guard activeAudioExpiryID == nil else {
             waitingAudioExpiryIDs.append(arrived.map(\.id))
             return
         }
-        chooseAudioExpiry(from: arrived)
+        chooseAudioExpiry(from: arrived, context: context)
         guard let sounding = activeAudioExpiryID else { return }
+        // In a meeting, held to one plain sound, a single pass speaks for
+        // them all.
+        guard context != .meetingQuiet else { return }
         // One alert speaks for timers that finish in the same instant, but
         // a name that was asked for is still said, and an alarm that loops
         // is still heard until it is stopped: those of the others go next,
@@ -737,13 +764,18 @@ final class TimerEngine: ObservableObject {
         waitingAudioExpiryIDs.insert(contentsOf: owed.map { [$0.id] }, at: 0)
     }
 
-    private func chooseAudioExpiry(from candidates: [PendingExpiry]) {
+    private func chooseAudioExpiry(from candidates: [PendingExpiry], context: AlertContext) {
         guard activeAudioExpiryID == nil else { return }
         let candidate = candidates.last(where: { $0.timer.loop }) ?? candidates.last
         guard let candidate else { return }
-        audioPlayer.play(timer: candidate.timer)
+        var played = candidate.timer
+        if context == .meetingQuiet {
+            played.loop = false
+            played.speaksName = false
+        }
+        audioPlayer.play(timer: played)
         activeAudioExpiryID = candidate.id
-        activeAlert = candidate.timer
+        activeAlert = played
     }
 
     private func audioPlaybackDidFinish() {
@@ -758,7 +790,11 @@ final class TimerEngine: ObservableObject {
     private func soundNextWaitingAlert() {
         while activeAudioExpiryID == nil, !waitingAudioExpiryIDs.isEmpty {
             let arrived = waitingAudioExpiryIDs.removeFirst()
-            startAlert(for: pendingExpiries.filter { arrived.contains($0.id) })
+            let waiting = pendingExpiries.filter { arrived.contains($0.id) }
+            guard !waiting.isEmpty else { continue }
+            // Whether a meeting is on is asked again: the one that held
+            // this alert back may have outlasted it.
+            startAlert(for: waiting, context: alertContext())
         }
     }
 

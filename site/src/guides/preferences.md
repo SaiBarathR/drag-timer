@@ -1,13 +1,13 @@
 ---
 title: Preferences
-description: "Every tab of Drag Timer Preferences: General, Presets, Routines, Menu bar, Appearance, Feel and Updates."
+description: "Every tab of Drag Timer Preferences: General, Sounds, Presets, Routines, Menu bar, Appearance, Feel and Updates."
 ---
 
 # Preferences
 
 Use the sliders button at the bottom-right of the panel to open **Drag Timer Preferences**, or choose **Settings…**
-from the clock's right-click menu. Preferences is split into General, Presets, Routines, Menu bar, Appearance, Feel
-and Updates.
+from the clock's right-click menu. Preferences is split into General, Sounds, Presets, Routines, Menu bar,
+Appearance, Feel and Updates.
 
 ## General
 
@@ -22,22 +22,50 @@ General sets the defaults for timers created after the change. Timers that are a
 | **Ask for a label after dragging** | Whether releasing a drag offers to name the timer. On by default. |
 | **Default name** | What a timer is called when it isn't given a name. |
 | **Sound** and **Volume** | The alert sound and how loud it is. |
-| **Loop sound until stopped** | Whether the sound repeats until the timer is answered or silenced. |
+| **Loop sound until stopped** | Whether the sound repeats until the timer is answered or silenced. On by default. |
 | **Say the timer's name after the sound** | Whether the name is said aloud when the timer finishes. Off by default. |
 | **Show a notification** | Whether a macOS notification is delivered. |
 | **Snooze for N min** | The snooze length, which is also the length of **Add N min**. |
 
-Sound can be any of 14 macOS system sounds, or the system beep. A sound plays once when you pick it. System beep
-follows your Mac's alert volume. Every other sound, and the spoken name, uses Drag Timer's volume setting.
+Sound can be any of 14 macOS system sounds, the system beep, or one of [your own sounds](#sounds): **Add…** beside
+the menu adds one from a file. A sound plays once when you pick it. System beep follows your Mac's alert volume. Every
+other sound, and the spoken name, uses Drag Timer's volume setting.
+
+Presets set to **Use default alert** change with these settings.
 
 **macOS notification permission** shows the current answer. If permission has not been requested, use
 **Allow Notifications**. If notifications are off or need adjustment, **Open Settings** jumps to the macOS
 Notifications pane.
 
+Under **Meetings**, **Alert during meetings** decides what a timer does when it ends during a meeting. Drag Timer
+counts you as in a meeting while another app uses your microphone or camera, or while your display is mirrored.
+
+- Off, as it starts: the sound plays once, even if it loops, with no banner and no spoken name. The menu bar still
+  shows the timer finished.
+- On: the timer rings as usual, and a floating alert with **Snooze**, **Restart** and **Mark done** appears at the
+  top of the screen. It shows even while you share your screen, when macOS hides its own banners, so anyone
+  who can see your screen sees it too.
+
 Under **Timer behavior**:
 
+- **Keep Mac awake while a timer runs** stops the Mac from going to sleep on its own while a timer counts down, since
+  a sleeping Mac can't ring. On by default. The screen can still turn off, and closing the lid still puts the Mac to
+  sleep.
 - **Fire timers missed during sleep** chooses whether a timer that ended while the Mac slept fires after wake.
 - **Launch at login** starts Drag Timer when you log in.
+
+Quitting Drag Timer while a timer is running asks first. While it is closed it can't play its alarm: macOS shows a
+notification for timers that have one, with a single standard sound.
+
+## Sounds
+
+Sounds holds the alert sounds you add from audio files, such as MP3, M4A, WAV or AIFF. Use **Add** to choose a file.
+Drag Timer keeps its own copy of up to the first 30 seconds, so moving or deleting the original changes nothing. A
+longer alarm comes from **Loop sound until stopped**.
+
+Once added, a sound appears under **Your sounds** in every sound menu: the defaults in General, presets, routine timers
+and a running timer's details. Each row can play the sound, and its menu can rename or delete it. Anything set to play
+a deleted sound plays Glass instead.
 
 ## Presets
 
